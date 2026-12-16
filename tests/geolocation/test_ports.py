@@ -84,6 +84,7 @@ def test_package_modules_are_the_expected_ones() -> None:
     assert {p.name for p in PACKAGE_DIR.glob("*.py")} == {
         "__init__.py",
         "errors.py",
+        "ip_policy.py",
         "models.py",
         "ports.py",
     }

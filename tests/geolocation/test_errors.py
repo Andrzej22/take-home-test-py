@@ -3,13 +3,17 @@ import pytest
 from app.geolocation.errors import (
     GeolocationError,
     GeolocationNotFound,
+    InvalidIpAddress,
     InvalidUpstreamResponse,
+    NonPublicIpAddress,
     ProviderRateLimited,
     ProviderTimeout,
     UpstreamError,
 )
 
 CONCRETE_ERRORS = [
+    InvalidIpAddress,
+    NonPublicIpAddress,
     GeolocationNotFound,
     UpstreamError,
     InvalidUpstreamResponse,
@@ -47,7 +51,10 @@ def test_rate_limited_message_ignores_retry_after() -> None:
     assert "30" not in str(ProviderRateLimited(30))
 
 
-@pytest.mark.parametrize("error_type", [GeolocationNotFound, UpstreamError])
+@pytest.mark.parametrize(
+    "error_type",
+    [GeolocationNotFound, UpstreamError, InvalidIpAddress, NonPublicIpAddress],
+)
 def test_errors_accept_no_message_argument(
     error_type: type[GeolocationError],
 ) -> None:

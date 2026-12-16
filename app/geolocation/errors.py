@@ -1,4 +1,4 @@
-"""Application errors raised by geolocation providers.
+"""Application errors raised by geolocation lookups.
 
 The hierarchy is flat on purpose: the delivery layer maps an error to an HTTP
 status and `code` by its exact type, so no error may be a subtype of another.
@@ -15,6 +15,18 @@ class GeolocationError(Exception):
 
     def __init__(self) -> None:
         super().__init__(self._MESSAGE)
+
+
+class InvalidIpAddress(GeolocationError):
+    """The text is not a plain IPv4 or IPv6 address literal."""
+
+    _MESSAGE = "The value is not a valid IP address."
+
+
+class NonPublicIpAddress(GeolocationError):
+    """The address is valid but not a globally reachable unicast address."""
+
+    _MESSAGE = "The IP address is not a public address."
 
 
 class GeolocationNotFound(GeolocationError):

@@ -1,10 +1,13 @@
 import ast
+import asyncio
+import contextlib
 import gzip
 import inspect
 import json
 import logging
 import socket
-from collections.abc import Awaitable, Callable, Iterator
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
@@ -501,7 +504,12 @@ def test_module_does_not_create_or_close_clients() -> None:
             )
             assert name not in {"AsyncClient", "Client", "aclose", "close"}
             assert all(keyword.arg != "verify" for keyword in node.keywords)
-        assert not isinstance(node, ast.AsyncWith)
+        if isinstance(node, ast.AsyncWith):
+            # The request deadline is the only async context manager allowed;
+            # the client itself must never be entered (that would close it).
+            assert [ast.unparse(item.context_expr) for item in node.items] == [
+                "asyncio.timeout(self._timeout_seconds)"
+            ]
 
 
 # AC-12
@@ -551,3 +559,252 @@ def test_module_imports_no_web_framework_or_settings() -> None:
     assert not {
         name for name in names for b in banned if name == b or name.startswith(f"{b}.")
     }
+
+
+# THTP-9: overall deadline, cancellation and resource guarantees
+
+DEADLINE = 0.05
+GENEROUS = 2.0
+
+
+class Blocked:
+    """A handler that never answers and records how it was stopped."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.cancelled = False
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        raise AssertionError("unreachable")
+
+
+async def assert_client_usable(client: httpx.AsyncClient) -> None:
+    assert client.is_closed is False
+    assert (await client.get("https://example.test/")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_deadline_expiry_is_a_timeout_and_cancels_the_request() -> None:
+    blocked = Blocked()
+    recorder = Recorder(blocked)
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=DEADLINE)
+
+    started = time.monotonic()
+    with pytest.raises(ProviderTimeout) as info:
+        await provider.lookup(V4)
+
+    assert time.monotonic() - started < GENEROUS
+    assert type(info.value.__cause__) is TimeoutError
+    assert len(recorder.requests) == 1
+    assert blocked.cancelled
+
+
+@pytest.mark.asyncio
+async def test_deadline_does_not_fire_on_a_healthy_lookup() -> None:
+    recorder = Recorder(responding(ok()))
+
+    result = await IpWhoisProvider(recorder.client, timeout_seconds=DEADLINE).lookup(V4)
+
+    assert result.country_code == "US"
+
+
+@pytest.mark.asyncio
+async def test_deadline_covers_a_body_that_never_finishes() -> None:
+    class Stalled(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"{"
+            await asyncio.Event().wait()
+
+    response = httpx.Response(200, stream=Stalled())
+
+    error, recorder = await lookup_error_with(responding(response), DEADLINE)
+
+    assert type(error) is ProviderTimeout
+    assert len(recorder.requests) == 1
+
+
+async def lookup_error_with(
+    handler: Handler, timeout_seconds: float
+) -> tuple[GeolocationError, Recorder]:
+    recorder = Recorder(handler)
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=timeout_seconds)
+    with pytest.raises(GeolocationError) as info:
+        await provider.lookup(V4)
+    return info.value, recorder
+
+
+@pytest.mark.asyncio
+async def test_httpx_timeout_before_the_deadline_keeps_its_own_cause() -> None:
+    original: list[Exception] = []
+
+    def build(request: httpx.Request) -> Exception:
+        original.append(httpx.ReadTimeout("slow", request=request))
+        return original[0]
+
+    error, _ = await lookup_error_with(raising(build), 30.0)
+
+    assert type(error) is ProviderTimeout
+    assert error.__cause__ is original[0]
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_propagates_unchanged() -> None:
+    blocked = Blocked()
+    recorder = Recorder(blocked)
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=30.0)
+
+    task = asyncio.create_task(provider.lookup(V4))
+    await asyncio.wait_for(blocked.started.wait(), GENEROUS)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert task.cancelled()
+    assert blocked.cancelled
+    assert len(recorder.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancellation_after_a_prior_lookup_on_the_same_provider() -> None:
+    gate = Blocked()
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        # Only the second call blocks; the follow-up request must succeed.
+        if calls == 2:
+            return await gate(request)
+        return ok()
+
+    recorder = Recorder(handler)
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=30.0)
+    await provider.lookup(V4)
+
+    task = asyncio.create_task(provider.lookup(V4))
+    await asyncio.wait_for(gate.started.wait(), GENEROUS)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert task.cancelled()
+    await assert_client_usable(recorder.client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario",
+    ["success", "upstream", "invalid", "rate-limited", "httpx-timeout", "deadline"],
+)
+async def test_client_stays_open_after_every_outcome(scenario: str) -> None:
+    handlers: dict[str, Handler] = {
+        "success": responding(ok()),
+        "upstream": responding(httpx.Response(503)),
+        "invalid": responding(httpx.Response(200, content=b"not json")),
+        "rate-limited": responding(httpx.Response(429)),
+        "httpx-timeout": raising(lambda r: httpx.ReadTimeout("slow", request=r)),
+        "deadline": Blocked(),
+    }
+    inner = handlers[scenario]
+    serve = False
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200) if serve else await inner(request)
+
+    recorder = Recorder(handler)
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=DEADLINE)
+
+    with contextlib.suppress(GeolocationError):
+        await provider.lookup(V4)
+
+    serve = True
+    await assert_client_usable(recorder.client)
+
+
+@pytest.mark.asyncio
+async def test_client_stays_open_after_a_cancelled_lookup() -> None:
+    serve = False
+    blocked = Blocked()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200) if serve else await blocked(request)
+
+    recorder = Recorder(handler)
+    task = asyncio.create_task(
+        IpWhoisProvider(recorder.client, timeout_seconds=30.0).lookup(V4)
+    )
+    await asyncio.wait_for(blocked.started.wait(), GENEROUS)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    serve = True
+    await assert_client_usable(recorder.client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["http-503", "read-timeout", "deadline"])
+async def test_exactly_one_request_after_each_failure(scenario: str) -> None:
+    handlers: dict[str, Handler] = {
+        "http-503": responding(httpx.Response(503)),
+        "read-timeout": raising(lambda r: httpx.ReadTimeout("slow", request=r)),
+        "deadline": Blocked(),
+    }
+
+    _, recorder = await lookup_error_with(handlers[scenario], DEADLINE)
+
+    assert len(recorder.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_bugs_in_the_transport_are_not_translated() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("bug")
+
+    recorder = Recorder(handler)
+
+    with pytest.raises(RuntimeError, match="bug"):
+        await IpWhoisProvider(recorder.client).lookup(V4)
+
+
+def test_only_the_documented_exceptions_are_caught() -> None:
+    caught = [
+        ast.unparse(handler.type) if handler.type else "<bare>"
+        for node in ast.walk(_provider_tree())
+        if isinstance(node, ast.Try)
+        for handler in node.handlers
+    ]
+
+    assert sorted(caught) == sorted(
+        [
+            "ValueError",
+            "ValueError",
+            "(httpx.TimeoutException, TimeoutError)",
+            "httpx.DecodingError",
+            "httpx.HTTPError",
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_deadline_error_leaks_nothing_and_logs_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.NOTSET)
+    recorder = Recorder(Blocked())
+    provider = IpWhoisProvider(recorder.client, timeout_seconds=DEADLINE)
+
+    with pytest.raises(ProviderTimeout) as info:
+        await provider.lookup(V4)
+
+    text = f"{info.value!s}{info.value!r}"
+    for forbidden in ("8.8.8.8", "ipwho.is"):
+        assert forbidden not in text
+    own = [r for r in caplog.records if not r.name.startswith(("httpx", "httpcore"))]
+    assert own == []

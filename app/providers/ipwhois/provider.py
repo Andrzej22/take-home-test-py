@@ -6,6 +6,7 @@ One `lookup` is one HTTPS request. The body of a 200 response goes to the pure
 nothing from HTTPX (its messages embed the URL, hence the IP) is rendered.
 """
 
+import asyncio
 import math
 import re
 from datetime import UTC, datetime
@@ -108,19 +109,24 @@ class IpWhoisProvider:
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be finite and greater than zero")
         self._client = client
+        self._timeout_seconds = timeout_seconds
         self._timeout = httpx.Timeout(timeout_seconds)
 
     async def lookup(self, ip: IPAddress) -> Geolocation:
         # Options are passed per request so a differently configured client
-        # cannot enable redirects or drop the timeout.
+        # cannot enable redirects or drop the timeout. HTTPX timeouts bound each
+        # phase only, so one deadline bounds the whole exchange, body included.
+        # asyncio.timeout (unlike wait_for) leaves an external cancel as
+        # CancelledError; only its own expiry becomes TimeoutError.
         try:
-            response = await self._client.request(
-                "GET",
-                f"{_BASE_URL}/{ip}",
-                follow_redirects=False,
-                timeout=self._timeout,
-            )
-        except httpx.TimeoutException as exc:
+            async with asyncio.timeout(self._timeout_seconds):
+                response = await self._client.request(
+                    "GET",
+                    f"{_BASE_URL}/{ip}",
+                    follow_redirects=False,
+                    timeout=self._timeout,
+                )
+        except (httpx.TimeoutException, TimeoutError) as exc:
             raise ProviderTimeout from exc
         except httpx.DecodingError as exc:
             raise InvalidUpstreamResponse from exc

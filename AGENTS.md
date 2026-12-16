@@ -57,6 +57,8 @@ All errors use RFC 9457 `application/problem+json` with the members `type` (alwa
 | --- | --- | --- | --- |
 | 400 | `client_ip_unavailable` | Client address cannot be resolved or parsed | `/me` |
 | 404 | `geolocation_not_found` | Provider has no data for an eligible address | both |
+| 404 | `route_not_found` | Path matches no route | both (any unmatched path) |
+| 405 | `method_not_allowed` | Method not supported; carries an `Allow` header | both |
 | 422 | `invalid_ip` | Path value is not a valid IPv4/IPv6 address | `/{ip}` |
 | 422 | `non_public_ip` | Valid address, but not a globally reachable unicast address | both |
 | 500 | `internal_error` | Unexpected failure | both |

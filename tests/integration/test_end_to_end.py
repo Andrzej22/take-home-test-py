@@ -5,17 +5,17 @@ also proves what the provider was, or was not, asked.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager
-from typing import Any, Protocol
+from http import HTTPStatus
+from typing import Any, ClassVar, Protocol
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from openapi_schema_validator import validate
+from openapi_contract import ContractValidator, missing_pairs
 
 from app.config import Settings
-from app.main import load_openapi_schema
 
 PREFIX = "/api/v1/geolocation"
 PUBLIC_PEER = "8.8.4.4"
@@ -134,12 +134,21 @@ async def never_answers(request: httpx.Request) -> httpx.Response:
 # --- evidence -----------------------------------------------------------------
 
 
-def validate_schema(instance: Any, name: str) -> None:
-    # Carrying `components` along lets the schema's own $refs resolve.
-    components = load_openapi_schema()["components"]
-    validate(
-        instance, {"$ref": f"#/components/schemas/{name}", "components": components}
-    )
+# RFC 9110 renamed 422 to "Unprocessable Content"; CPython 3.15 follows it, the
+# contract (and the service) keep the original phrase.
+RENAMED_PHRASES = {422: ("Unprocessable Entity",)}
+
+
+class Contract:
+    """The session's contract validator, reachable from the plain assert helpers."""
+
+    validator: ClassVar[ContractValidator]
+
+
+@pytest.fixture(autouse=True)
+def bind_contract(contract: ContractValidator) -> Iterator[None]:
+    Contract.validator = contract
+    yield
 
 
 KEYS = {
@@ -171,21 +180,31 @@ def assert_success(
     assert response.headers.get_list("cache-control") == ["no-store"]
     body: dict[str, Any] = response.json()
     assert set(body) == KEYS
-    validate_schema(body, "Geolocation")
+    Contract.validator.validate(response)
     assert body == expected
     assert_one_lookup(upstream, expected["ip"])
 
 
 def assert_problem(
-    response: httpx.Response, status: int, code: str, retry_after: str | None = None
+    response: httpx.Response,
+    status: int,
+    code: str,
+    retry_after: str | None = None,
+    allow: str | None = None,
 ) -> None:
     assert response.status_code == status
     assert response.headers["content-type"] == "application/problem+json"
     assert response.headers.get_list("cache-control") == ["no-store"]
     body: dict[str, Any] = response.json()
     assert body["code"] == code
-    validate_schema(body, "ProblemDetails")
+    assert body["status"] == response.status_code
+    assert body["title"] in {
+        HTTPStatus(status).phrase,
+        *RENAMED_PHRASES.get(status, ()),
+    }
+    Contract.validator.validate(response)
     assert response.headers.get("retry-after") == retry_after
+    assert response.headers.get("allow") == allow
     visible = (response.text + str(dict(response.headers))).lower()
     for forbidden in ("secret-marker", "ipwho.is", "traceback", "runtimeerror"):
         assert forbidden not in visible
@@ -458,6 +477,41 @@ async def test_overall_deadline_is_a_provider_timeout(
     assert_one_lookup(upstream, "8.8.8.8")
 
 
+# --- framework errors: documented, and never reach the provider ---------------
+
+NOT_ALLOWED = ["POST", "PUT", "PATCH", "DELETE"]
+UNMATCHED = ["/nowhere", PREFIX]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [f"{PREFIX}/me", f"{PREFIX}/8.8.8.8"])
+@pytest.mark.parametrize("method", NOT_ALLOWED)
+async def test_unsupported_methods_are_a_documented_405(
+    upstream: UpstreamLike,
+    app: FastAPI,
+    open_client: ClientOpener,
+    method: str,
+    path: str,
+) -> None:
+    async with open_client(app) as http:
+        response = await http.request(method, path)
+
+    assert_problem(response, 405, "method_not_allowed", allow="GET")
+    assert upstream.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", UNMATCHED)
+async def test_unmatched_paths_are_a_documented_404(
+    upstream: UpstreamLike, app: FastAPI, open_client: ClientOpener, path: str
+) -> None:
+    async with open_client(app) as http:
+        response = await http.get(path)
+
+    assert_problem(response, 404, "route_not_found")
+    assert upstream.requests == []
+
+
 # --- lifecycle ----------------------------------------------------------------
 
 
@@ -502,3 +556,35 @@ async def test_the_shared_client_is_closed_after_failed_requests(
 
     assert client.is_closed
     assert len(upstream.requests) == 2
+
+
+# --- completeness of the documented matrix --------------------------------------
+
+
+def whole_module_selected(request: pytest.FixtureRequest) -> bool:
+    """False when `-k`, `-m`, `--deselect` or a node id left scenarios out."""
+    option = request.config.option
+    if (
+        option.keyword
+        or option.markexpr
+        or option.deselect
+        or any("::" in arg for arg in request.config.args)
+    ):
+        return False
+    selected = {
+        item.originalname
+        for item in request.session.items
+        if isinstance(item, pytest.Function) and item.module is request.module
+    }
+    defined = {name for name in vars(request.module) if name.startswith("test_")}
+    return defined <= selected
+
+
+def test_every_documented_response_was_validated_end_to_end(
+    request: pytest.FixtureRequest, contract: ContractValidator
+) -> None:
+    # Last in the module: it reads what the scenarios above recorded.
+    if not whole_module_selected(request):
+        pytest.skip("completeness needs every scenario of this module to have run")
+
+    assert missing_pairs(contract.documented(), contract.recorded) == frozenset()

@@ -21,6 +21,7 @@ from typing import Any, Protocol
 import httpx
 import pytest
 from fastapi import FastAPI
+from openapi_contract import ContractValidator, load_document
 
 from app.config import Settings
 from app.main import create_app
@@ -98,6 +99,12 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
 
     monkeypatch.setattr(httpx, "AsyncClient", MockedClient)
     return upstream
+
+
+@pytest.fixture(scope="session")
+def contract() -> ContractValidator:
+    """One validator for the whole run, so the pairs it accepts accumulate."""
+    return ContractValidator(load_document())
 
 
 AppFactory = Callable[[Settings | None], FastAPI]

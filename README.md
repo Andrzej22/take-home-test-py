@@ -87,3 +87,7 @@ uv run --locked openapi-spec-validator openapi.yaml
 ```
 
 `pytest` also prints a branch-coverage report (no minimum threshold).
+
+The OpenAPI contract tests run inside `pytest`: `tests/contract/` checks that `openapi.yaml` is valid OpenAPI 3.1,
+that `/openapi.json` serves it unchanged and that the registered routes match it. `tests/integration/` validates every
+response of the end-to-end scenarios against it (`tests/openapi_contract.py`, built on `openapi-core`).

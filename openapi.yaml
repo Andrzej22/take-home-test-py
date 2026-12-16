@@ -14,10 +14,11 @@ info:
     All errors use the RFC 9457 `application/problem+json` format. The stable, machine-readable `code` member
     identifies the application error. Every response carries `Cache-Control: no-store`.
 
-    Errors raised by the framework rather than by an operation use the same format with these codes:
-    `route_not_found` (404, unknown path), `method_not_allowed` (405, unsupported method; the `Allow` header
-    lists the supported methods), `invalid_request` (422, request validation failure) and `http_error` (any
-    other HTTP error status).
+    Errors raised by the framework rather than by an operation use the same format. `method_not_allowed` (405,
+    unsupported method; the `Allow` header lists the supported methods) is documented on both operations, and
+    `route_not_found` (404) is documented by the `RouteNotFound` response, which applies to any path that
+    matches no operation. Two further framework codes are not documented per operation: `invalid_request`
+    (422, request validation failure) and `http_error` (any other HTTP error status).
 servers:
   - url: /
 security: []
@@ -46,6 +47,8 @@ paths:
           $ref: '#/components/responses/ClientIpUnavailable'
         '404':
           $ref: '#/components/responses/GeolocationNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
         '422':
           $ref: '#/components/responses/IneligibleClientIp'
         '500':
@@ -75,6 +78,8 @@ paths:
           $ref: '#/components/responses/GeolocationFound'
         '404':
           $ref: '#/components/responses/GeolocationNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
         '422':
           $ref: '#/components/responses/InvalidIp'
         '500':
@@ -238,6 +243,12 @@ components:
       schema:
         type: integer
         minimum: 0
+    Allow:
+      description: Comma-separated list of the HTTP methods supported by the resource.
+      required: true
+      schema:
+        type: string
+        minLength: 1
   responses:
     GeolocationFound:
       description: The approximate geolocation of the address.
@@ -400,6 +411,48 @@ components:
           examples:
             provider_rate_limited:
               $ref: '#/components/examples/ProviderRateLimitedExample'
+    MethodNotAllowed:
+      description: |
+        The HTTP method is not supported by the resource (`method_not_allowed`). The `Allow` header lists
+        the supported methods.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        Allow:
+          $ref: '#/components/headers/Allow'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 405
+                  code:
+                    enum: [method_not_allowed]
+          examples:
+            method_not_allowed:
+              $ref: '#/components/examples/MethodNotAllowedExample'
+    RouteNotFound:
+      description: |
+        The path matches no resource (`route_not_found`). Not attached to an operation: it applies to any
+        unmatched path.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 404
+                  code:
+                    enum: [route_not_found]
+          examples:
+            route_not_found:
+              $ref: '#/components/examples/RouteNotFoundExample'
     ProviderTimeout:
       description: |
         The external data source did not answer in time (`provider_timeout`).
@@ -526,3 +579,19 @@ components:
         status: 504
         detail: The geolocation data source did not answer in time.
         code: provider_timeout
+    MethodNotAllowedExample:
+      summary: Method not supported
+      value:
+        type: about:blank
+        title: Method Not Allowed
+        status: 405
+        detail: The method is not allowed for this resource.
+        code: method_not_allowed
+    RouteNotFoundExample:
+      summary: Unknown path
+      value:
+        type: about:blank
+        title: Not Found
+        status: 404
+        detail: The requested resource was not found.
+        code: route_not_found

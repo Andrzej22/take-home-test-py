@@ -30,6 +30,21 @@
   warning asking for `httpx2`, which is not an approved dependency. Tests use
   `httpx.AsyncClient(transport=httpx.ASGITransport(...))` instead.
 
+## Coverage review
+
+Reviewed after the OpenAPI contract tests (THTP-16) with `pytest`'s `term-missing` report: 1095 tests, `app`
+at 100% line and branch coverage (399 statements, 86 branches, 0 missing), so there is no uncovered line or
+branch to explain and no test was added for a coverage gap. Coverage measures `app/` only; the contract helper
+in `tests/` is not measured, which is why `tests/contract/test_openapi_validator.py` proves that it rejects
+non-conforming responses. No threshold is enforced.
+
+Two things came up while adding the checks:
+
+- `HTTPStatus(422).phrase` is "Unprocessable Content" on CPython 3.15 (RFC 9110), while the service and the
+  contract use "Unprocessable Entity". The end-to-end title check accepts both for 422.
+- FastAPI 0.168 keeps an included router as one lazily flattened node, so the route-equality test unwraps it
+  instead of reading `app.routes` directly.
+
 ## GenAI usage
 
 This foundation was prepared and implemented with Claude Code under the ae-sdlc workflow. No human

@@ -535,7 +535,10 @@ def test_generated_route_responses_cover_the_contract_statuses() -> None:
     }
 
     for path, route in by_path.items():
-        expected = {int(status) for status in contract[path]["get"]["responses"]}
+        # 405 is answered by the framework for a wrong method, not declared per route.
+        expected = {int(status) for status in contract[path]["get"]["responses"]} - {
+            405
+        }
         assert {200, *route.responses} == expected
 
 

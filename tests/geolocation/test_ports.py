@@ -11,7 +11,14 @@ from app.geolocation.models import Geolocation, IPAddress
 from app.geolocation.ports import GeolocationProvider
 
 PACKAGE_DIR = Path(app.geolocation.__file__).parent
-FORBIDDEN = {"fastapi", "starlette", "httpx", "pydantic_settings", "app.main"}
+FORBIDDEN = {
+    "fastapi",
+    "starlette",
+    "httpx",
+    "pydantic_settings",
+    "app.main",
+    "app.providers",
+}
 
 
 class FakeProvider:
@@ -87,4 +94,5 @@ def test_package_modules_are_the_expected_ones() -> None:
         "ip_policy.py",
         "models.py",
         "ports.py",
+        "service.py",
     }

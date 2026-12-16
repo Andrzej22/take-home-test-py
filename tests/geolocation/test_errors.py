@@ -1,6 +1,7 @@
 import pytest
 
 from app.geolocation.errors import (
+    ClientIpUnavailable,
     GeolocationError,
     GeolocationNotFound,
     InvalidIpAddress,
@@ -13,6 +14,7 @@ from app.geolocation.errors import (
 
 CONCRETE_ERRORS = [
     InvalidIpAddress,
+    ClientIpUnavailable,
     NonPublicIpAddress,
     GeolocationNotFound,
     UpstreamError,
@@ -53,7 +55,13 @@ def test_rate_limited_message_ignores_retry_after() -> None:
 
 @pytest.mark.parametrize(
     "error_type",
-    [GeolocationNotFound, UpstreamError, InvalidIpAddress, NonPublicIpAddress],
+    [
+        GeolocationNotFound,
+        UpstreamError,
+        InvalidIpAddress,
+        ClientIpUnavailable,
+        NonPublicIpAddress,
+    ],
 )
 def test_errors_accept_no_message_argument(
     error_type: type[GeolocationError],

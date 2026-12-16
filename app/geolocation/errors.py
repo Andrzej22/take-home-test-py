@@ -23,6 +23,12 @@ class InvalidIpAddress(GeolocationError):
     _MESSAGE = "The value is not a valid IP address."
 
 
+class ClientIpUnavailable(GeolocationError):
+    """The address of the calling client cannot be resolved or parsed."""
+
+    _MESSAGE = "The client IP address is unavailable."
+
+
 class NonPublicIpAddress(GeolocationError):
     """The address is valid but not a globally reachable unicast address."""
 

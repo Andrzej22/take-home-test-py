@@ -85,16 +85,18 @@ app/
   main.py          FastAPI app factory, router registration, exception handlers, middleware
   config.py        Settings loaded from environment (pydantic-settings)
   api/             Routers and dependencies (thin: parse input, call service, return model)
-  schemas.py       Pydantic models: Geolocation, ProblemDetails
-  errors.py        Application exception hierarchy carrying status + code + detail
+  schemas.py       Pydantic models for the HTTP layer: ProblemDetails
+  errors.py        HTTP-layer errors carrying status + code + detail; maps geolocation errors by exact type
+  geolocation/     Provider-independent core: models.py (Geolocation, IPAddress), ports.py (GeolocationProvider protocol), errors.py (flat, argument-free lookup errors)
   services/        Lookup use case: validate/eligibility, call provider, map result
-  providers/       Third-party client behind a small interface (one module per provider)
+  providers/       One package per provider, implementing the GeolocationProvider port
+    ipwhois/       mapping.py: pure, I/O-free parse_geolocation(bytes, ip); the HTTP client sits in a sibling module
 tests/             Mirrors the app layout
 ```
 
 Principles:
 
-- Routers stay thin; business rules live in the service layer; HTTP details of the third-party API live only in the provider module.
+- Routers stay thin; business rules live in the service layer; HTTP details of the third-party API live only in the provider's package (`providers/<name>/`). Mapping from the provider's payload to `Geolocation` is a pure function that never imports `httpx` or web frameworks.
 - Put the provider behind a small interface/protocol so tests can substitute a fake and the vendor can be swapped without touching routers or services.
 - Use dependency injection (`Depends`) for settings, the HTTP client and the provider so tests can override them.
 - Raise typed application errors and convert them to `application/problem+json` in one place. Also register handlers for `RequestValidationError`, unknown `HTTPException` and unhandled `Exception` so that **every** error — including 404 for unknown routes and 405 — uses the problem format and `no-store`.

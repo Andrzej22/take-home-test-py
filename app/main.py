@@ -11,6 +11,7 @@ import yaml
 from fastapi import FastAPI
 
 from app.config import Settings
+from app.errors import register_exception_handlers
 from app.geolocation.service import GeolocationService
 from app.providers.ipwhois.provider import IpWhoisProvider
 
@@ -96,4 +97,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Loaded here, not in the lifespan, so invalid configuration fails fast.
     settings = settings if settings is not None else Settings()
     silence_ip_bearing_loggers()
-    return _ContractApp(load_openapi_schema(), _lifespan(settings))
+    app = _ContractApp(load_openapi_schema(), _lifespan(settings))
+    register_exception_handlers(app)
+    return app

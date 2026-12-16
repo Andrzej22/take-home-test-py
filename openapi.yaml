@@ -13,6 +13,11 @@ info:
 
     All errors use the RFC 9457 `application/problem+json` format. The stable, machine-readable `code` member
     identifies the application error. Every response carries `Cache-Control: no-store`.
+
+    Errors raised by the framework rather than by an operation use the same format with these codes:
+    `route_not_found` (404, unknown path), `method_not_allowed` (405, unsupported method; the `Allow` header
+    lists the supported methods), `invalid_request` (422, request validation failure) and `http_error` (any
+    other HTTP error status).
 servers:
   - url: /
 security: []

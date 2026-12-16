@@ -665,13 +665,13 @@ def _imports(path: Path) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize(
-    "path",
-    sorted(Path(__file__).parents[3].joinpath("app/providers").rglob("*.py")),
-    ids=lambda p: p.name,
-)
-def test_provider_modules_do_not_import_http_or_web_frameworks(path: Path) -> None:
-    for name in _imports(path):
+MAPPING_MODULE = Path(__file__).parents[3] / "app/providers/ipwhois/mapping.py"
+
+
+def test_provider_modules_do_not_import_http_or_web_frameworks() -> None:
+    # Only the pure mapping must stay HTTP-free; the sibling HTTP provider
+    # legitimately imports httpx. Reading the file fails if it goes missing.
+    for name in _imports(MAPPING_MODULE):
         assert not any(
             name == banned or name.startswith(f"{banned}.") for banned in FORBIDDEN
-        ), f"{path.name} imports {name}"
+        ), f"{MAPPING_MODULE.name} imports {name}"

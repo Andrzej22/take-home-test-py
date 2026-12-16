@@ -10,6 +10,7 @@ import httpx
 import yaml
 from fastapi import FastAPI
 
+from app.api.geolocation import router as geolocation_router
 from app.config import Settings
 from app.errors import register_exception_handlers
 from app.geolocation.service import GeolocationService
@@ -42,6 +43,9 @@ class _ContractApp(FastAPI):
             version=info["version"],
             redoc_url=None,
             lifespan=lifespan,
+            # Starlette's slash redirect answers 307 without problem+json or
+            # no-store; unmatched paths get the route_not_found problem instead.
+            redirect_slashes=False,
         )
         self._contract = schema
         self.openapi_schema = schema
@@ -99,4 +103,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     silence_ip_bearing_loggers()
     app = _ContractApp(load_openapi_schema(), _lifespan(settings))
     register_exception_handlers(app)
+    app.include_router(geolocation_router)
     return app

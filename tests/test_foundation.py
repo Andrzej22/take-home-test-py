@@ -86,18 +86,20 @@ async def test_docs_serves_swagger_ui(client: httpx.AsyncClient) -> None:
 
 
 def test_only_documentation_routes_exist(app: FastAPI) -> None:
-    paths = {getattr(route, "path", None) for route in app.routes}
+    # The geolocation router is included lazily and has no path of its own.
+    paths = {getattr(route, "path", None) for route in app.routes} - {None}
 
-    assert paths == {"/openapi.json", "/docs", "/docs/oauth2-redirect"}
+    assert paths == {
+        "/openapi.json",
+        "/docs",
+        "/docs/oauth2-redirect",
+    }
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/redoc", "/api/v1/geolocation/me"])
-async def test_unimplemented_routes_return_404(
-    client: httpx.AsyncClient, path: str
-) -> None:
+async def test_disabled_redoc_returns_404(client: httpx.AsyncClient) -> None:
     async with client:
-        response = await client.get(path)
+        response = await client.get("/redoc")
 
     assert response.status_code == 404
 

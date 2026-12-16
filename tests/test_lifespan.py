@@ -260,7 +260,7 @@ async def test_documentation_is_served_with_and_without_lifespan() -> None:
     assert before.json() == during.json() == load_openapi_schema()
     assert docs.status_code == 200
     assert "swagger-ui" in docs.text
-    assert {getattr(route, "path", None) for route in app.routes} == {
+    assert {getattr(route, "path", None) for route in app.routes} - {None} == {
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",

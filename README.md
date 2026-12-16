@@ -28,6 +28,19 @@ Access logs are disabled by design: the `uvicorn.access`, `httpx` and `httpcore`
 - Swagger UI: http://127.0.0.1:8000/docs
 - OpenAPI JSON: http://127.0.0.1:8000/openapi.json
 
+## Configuration
+
+The service reads its settings from environment variables only; no `.env` file is read and no variable is required.
+The geolocation provider needs no API key.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GEO_PROVIDER_TIMEOUT_SECONDS` | `5.0` | Seconds allowed for each phase of the provider request and for the whole lookup. Must be finite and greater than 0. |
+
+```bash
+GEO_PROVIDER_TIMEOUT_SECONDS=3 uv run --locked uvicorn app.main:create_app --factory --no-proxy-headers
+```
+
 ## Usage
 
 ```bash

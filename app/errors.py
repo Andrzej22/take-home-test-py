@@ -57,13 +57,13 @@ _GEOLOCATION_PROBLEMS: Mapping[type, _Problem] = MappingProxyType(
         InvalidIpAddress: _Problem(
             422,
             "invalid_ip",
-            "Unprocessable Entity",
+            "Unprocessable Content",
             "The value is not a valid IPv4 or IPv6 address.",
         ),
         NonPublicIpAddress: _Problem(
             422,
             "non_public_ip",
-            "Unprocessable Entity",
+            "Unprocessable Content",
             "The IP address is not a globally reachable unicast address.",
         ),
         UpstreamError: _Problem(
@@ -111,7 +111,7 @@ _METHOD_NOT_ALLOWED = _Problem(
     "The method is not allowed for this resource.",
 )
 _INVALID_REQUEST = _Problem(
-    422, "invalid_request", "Unprocessable Entity", "The request is invalid."
+    422, "invalid_request", "Unprocessable Content", "The request is invalid."
 )
 _HTTP_ERROR_DETAIL = "The request could not be completed."
 

@@ -519,7 +519,7 @@ components:
       summary: Not an IP address
       value:
         type: about:blank
-        title: Unprocessable Entity
+        title: Unprocessable Content
         status: 422
         detail: The value is not a valid IPv4 or IPv6 address.
         code: invalid_ip
@@ -527,7 +527,7 @@ components:
       summary: Address is not globally reachable
       value:
         type: about:blank
-        title: Unprocessable Entity
+        title: Unprocessable Content
         status: 422
         detail: The IP address is not a globally reachable unicast address.
         code: non_public_ip
@@ -535,9 +535,9 @@ components:
       summary: Client address is not globally reachable
       value:
         type: about:blank
-        title: Unprocessable Entity
+        title: Unprocessable Content
         status: 422
-        detail: The client IP address is not a globally reachable unicast address.
+        detail: The IP address is not a globally reachable unicast address.
         code: non_public_ip
     InternalErrorExample:
       summary: Unexpected failure

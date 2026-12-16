@@ -134,11 +134,6 @@ async def never_answers(request: httpx.Request) -> httpx.Response:
 # --- evidence -----------------------------------------------------------------
 
 
-# RFC 9110 renamed 422 to "Unprocessable Content"; CPython 3.15 follows it, the
-# contract (and the service) keep the original phrase.
-RENAMED_PHRASES = {422: ("Unprocessable Entity",)}
-
-
 class Contract:
     """The session's contract validator, reachable from the plain assert helpers."""
 
@@ -198,10 +193,7 @@ def assert_problem(
     body: dict[str, Any] = response.json()
     assert body["code"] == code
     assert body["status"] == response.status_code
-    assert body["title"] in {
-        HTTPStatus(status).phrase,
-        *RENAMED_PHRASES.get(status, ()),
-    }
+    assert body["title"] == HTTPStatus(status).phrase
     Contract.validator.validate(response)
     assert response.headers.get("retry-after") == retry_after
     assert response.headers.get("allow") == allow

@@ -55,7 +55,7 @@ TITLES = {
     400: "Bad Request",
     404: "Not Found",
     405: "Method Not Allowed",
-    422: "Unprocessable Entity",
+    422: "Unprocessable Content",
     500: "Internal Server Error",
     502: "Bad Gateway",
     503: "Service Unavailable",

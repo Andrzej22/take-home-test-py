@@ -1,6 +1,7 @@
 import asyncio
 import socket
 from collections.abc import Iterator
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -31,9 +32,9 @@ CATALOG: list[tuple[type[GeolocationError], int, str, str, str]] = [
      "The client IP address could not be determined."),
     (GeolocationNotFound, 404, "geolocation_not_found", "Not Found",
      "No geolocation data is available for this IP address."),
-    (InvalidIpAddress, 422, "invalid_ip", "Unprocessable Entity",
+    (InvalidIpAddress, 422, "invalid_ip", "Unprocessable Content",
      "The value is not a valid IPv4 or IPv6 address."),
-    (NonPublicIpAddress, 422, "non_public_ip", "Unprocessable Entity",
+    (NonPublicIpAddress, 422, "non_public_ip", "Unprocessable Content",
      "The IP address is not a globally reachable unicast address."),
     (UpstreamError, 502, "upstream_error", "Bad Gateway",
      "The geolocation data source is unreachable or failed."),
@@ -300,7 +301,7 @@ async def test_validation_error_does_not_echo_input() -> None:
     async with client(make_app()) as http:
         response = await http.get("/needs-int", params={"n": "8.8.8.8"})
 
-    body = assert_problem(response, 422, "invalid_request", "Unprocessable Entity")
+    body = assert_problem(response, 422, "invalid_request", "Unprocessable Content")
     assert body["detail"] == "The request is invalid."
     assert "8.8.8.8" not in response.text
 
@@ -323,3 +324,37 @@ def test_description_lists_framework_codes() -> None:
         "http_error",
     ):
         assert code in description
+
+
+PROBLEM_EXAMPLES = {
+    name: example["value"]
+    for name, example in load_openapi_schema()["components"]["examples"].items()
+    if "code" in example["value"]
+}
+
+
+async def runtime_problem(code: str) -> httpx.Response:
+    """Trigger `code` the way the service does in production, via the real handlers."""
+    by_code = {entry[2]: entry[0] for entry in CATALOG}
+    if code in by_code:
+        return await get_raised(by_code[code]())
+    if code == "internal_error":
+        return await get_raised(RuntimeError("x"), raise_app_exceptions=False)
+    async with client(make_app()) as http:
+        if code == "route_not_found":
+            return await http.get("/no/such/route")
+        assert code == "method_not_allowed", f"no runtime trigger for {code}"
+        return await http.post("/needs-int")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("example", PROBLEM_EXAMPLES.values(), ids=PROBLEM_EXAMPLES)
+async def test_problem_examples_equal_runtime_responses(
+    example: dict[str, Any],
+) -> None:
+    assert example["title"] == HTTPStatus(example["status"]).phrase
+
+    response = await runtime_problem(example["code"])
+
+    assert response.status_code == example["status"]
+    assert response.json() == example

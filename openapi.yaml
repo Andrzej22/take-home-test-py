@@ -1,0 +1,523 @@
+openapi: 3.1.1
+info:
+  title: IP Geolocation API
+  version: 1.0.0
+  description: |
+    A small read-only HTTP service that returns approximate geolocation data for an IPv4 or IPv6 address.
+
+    * `GET /api/v1/geolocation/me` looks up the address of the calling client.
+    * `GET /api/v1/geolocation/{ip}` looks up an explicitly supplied address.
+
+    Both operations return the same `Geolocation` document. Results are derived from an external data source
+    and are approximate and possibly incomplete. Only globally reachable unicast addresses are eligible.
+
+    All errors use the RFC 9457 `application/problem+json` format. The stable, machine-readable `code` member
+    identifies the application error. Every response carries `Cache-Control: no-store`.
+servers:
+  - url: /
+security: []
+tags:
+  - name: Geolocation
+    description: Approximate geolocation lookup for IP addresses.
+paths:
+  /api/v1/geolocation/me:
+    get:
+      tags:
+        - Geolocation
+      operationId: getClientGeolocation
+      summary: Get the geolocation of the calling client
+      description: |
+        Returns the approximate geolocation of the IP address of the calling client.
+
+        The address is resolved by the server, not supplied by the caller. A request made directly to a local
+        server may resolve to a loopback address, which is not eligible and returns 422 `non_public_ip`.
+
+        Results are approximate and may be incomplete. Only globally reachable unicast addresses are eligible.
+        An ineligible address is rejected before any external data source is contacted.
+      responses:
+        '200':
+          $ref: '#/components/responses/GeolocationFound'
+        '400':
+          $ref: '#/components/responses/ClientIpUnavailable'
+        '404':
+          $ref: '#/components/responses/GeolocationNotFound'
+        '422':
+          $ref: '#/components/responses/IneligibleClientIp'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+        '503':
+          $ref: '#/components/responses/ProviderRateLimited'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
+  /api/v1/geolocation/{ip}:
+    get:
+      tags:
+        - Geolocation
+      operationId: getGeolocationByIp
+      summary: Get the geolocation of an IP address
+      description: |
+        Returns the approximate geolocation of the IPv4 or IPv6 address given in the path.
+
+        Results are approximate and may be incomplete. Only globally reachable unicast addresses are eligible.
+        An address that is not valid, or that is valid but not eligible, is rejected before any external data
+        source is contacted.
+      parameters:
+        - $ref: '#/components/parameters/IpAddress'
+      responses:
+        '200':
+          $ref: '#/components/responses/GeolocationFound'
+        '404':
+          $ref: '#/components/responses/GeolocationNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidIp'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+        '503':
+          $ref: '#/components/responses/ProviderRateLimited'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
+components:
+  parameters:
+    IpAddress:
+      name: ip
+      in: path
+      required: true
+      description: >-
+        The IPv4 or IPv6 address to look up. Zone identifiers (for example `%eth0`), CIDR notation and
+        host names are not accepted.
+      schema:
+        $ref: '#/components/schemas/IpAddress'
+      examples:
+        ipv4:
+          summary: IPv4 address
+          value: 8.8.8.8
+        ipv6:
+          summary: IPv6 address
+          value: 2001:4860:4860::8888
+  schemas:
+    IpAddress:
+      description: A textual IPv4 or IPv6 address, without a zone identifier and without a prefix length.
+      type: string
+      anyOf:
+        - format: ipv4
+        - format: ipv6
+    Geolocation:
+      description: |
+        Approximate, IP-based geolocation of an address. The data comes from an external source, may be
+        incomplete, and must not be read as a precise physical location.
+
+        Every property is always present. A value that is not known is `null`; a missing property is never
+        valid. Two rules always hold:
+
+        * `latitude` and `longitude` are either both numbers or both `null`.
+        * At least one of `country` and `country_code` is not `null`.
+      type: object
+      additionalProperties: false
+      required:
+        - ip
+        - country
+        - country_code
+        - region
+        - city
+        - latitude
+        - longitude
+        - timezone
+        - isp
+      properties:
+        ip:
+          description: The normalized IP address that was used for the lookup.
+          $ref: '#/components/schemas/IpAddress'
+        country:
+          description: Country name, or `null` if unknown.
+          type: [string, 'null']
+          minLength: 1
+        country_code:
+          description: Two-letter ISO 3166-1 alpha-2 country code in upper case, or `null` if unknown.
+          type: [string, 'null']
+          pattern: ^[A-Z]{2}$
+        region:
+          description: Region, state or province name, or `null` if unknown.
+          type: [string, 'null']
+          minLength: 1
+        city:
+          description: City name, or `null` if unknown.
+          type: [string, 'null']
+          minLength: 1
+        latitude:
+          description: Approximate latitude in decimal degrees, or `null` if unknown.
+          type: [number, 'null']
+          minimum: -90
+          maximum: 90
+        longitude:
+          description: Approximate longitude in decimal degrees, or `null` if unknown.
+          type: [number, 'null']
+          minimum: -180
+          maximum: 180
+        timezone:
+          description: IANA time zone identifier such as `America/Los_Angeles`, or `null` if unknown.
+          type: [string, 'null']
+          minLength: 1
+        isp:
+          description: Name of the internet service provider or network operator, or `null` if unknown.
+          type: [string, 'null']
+          minLength: 1
+      oneOf:
+        - required: [latitude, longitude]
+          properties:
+            latitude:
+              type: number
+            longitude:
+              type: number
+        - required: [latitude, longitude]
+          properties:
+            latitude:
+              type: 'null'
+            longitude:
+              type: 'null'
+      anyOf:
+        - required: [country]
+          properties:
+            country:
+              type: string
+        - required: [country_code]
+          properties:
+            country_code:
+              type: string
+    ProblemDetails:
+      description: >-
+        An error in the RFC 9457 problem details format. The `code` member is the stable, machine-readable
+        application error code.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+      properties:
+        type:
+          description: Problem type. Always `about:blank`; use `code` to identify the error.
+          type: string
+          const: about:blank
+        title:
+          description: Short summary of the problem, which is the HTTP status phrase.
+          type: string
+          minLength: 1
+        status:
+          description: HTTP status code of the response.
+          type: integer
+          minimum: 100
+          maximum: 599
+        detail:
+          description: Human-readable explanation of this occurrence. It never contains internal information.
+          type: string
+          minLength: 1
+        code:
+          description: Stable, machine-readable application error code.
+          type: string
+  headers:
+    CacheControl:
+      description: Always `no-store`, because the response depends on a caller-specific or caller-supplied address.
+      required: true
+      schema:
+        type: string
+        const: no-store
+    RetryAfter:
+      description: Minimum number of whole seconds to wait before retrying the request.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+  responses:
+    GeolocationFound:
+      description: The approximate geolocation of the address.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Geolocation'
+          examples:
+            complete:
+              $ref: '#/components/examples/GeolocationComplete'
+            partial:
+              $ref: '#/components/examples/GeolocationPartial'
+    ClientIpUnavailable:
+      description: |
+        The client address cannot be resolved or parsed (`client_ip_unavailable`).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 400
+                  code:
+                    enum: [client_ip_unavailable]
+          examples:
+            client_ip_unavailable:
+              $ref: '#/components/examples/ClientIpUnavailableExample'
+    GeolocationNotFound:
+      description: |
+        No geolocation data is available for an eligible address (`geolocation_not_found`).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 404
+                  code:
+                    enum: [geolocation_not_found]
+          examples:
+            geolocation_not_found:
+              $ref: '#/components/examples/GeolocationNotFoundExample'
+    InvalidIp:
+      description: |
+        The address cannot be used. Possible codes:
+
+        * `invalid_ip`: the value is not a valid IPv4 or IPv6 address.
+        * `non_public_ip`: the address is valid but not a globally reachable unicast address.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 422
+                  code:
+                    enum: [invalid_ip, non_public_ip]
+          examples:
+            invalid_ip:
+              $ref: '#/components/examples/InvalidIpExample'
+            non_public_ip:
+              $ref: '#/components/examples/NonPublicIpExample'
+    IneligibleClientIp:
+      description: |
+        The resolved client address is valid but not a globally reachable unicast address
+        (`non_public_ip`). A direct local request, which resolves to a loopback address, is an example.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 422
+                  code:
+                    enum: [non_public_ip]
+          examples:
+            non_public_ip:
+              $ref: '#/components/examples/NonPublicClientIpExample'
+    InternalError:
+      description: |
+        An unexpected failure occurred (`internal_error`).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 500
+                  code:
+                    enum: [internal_error]
+          examples:
+            internal_error:
+              $ref: '#/components/examples/InternalErrorExample'
+    UpstreamError:
+      description: |
+        The external data source failed. Possible codes:
+
+        * `upstream_error`: the data source was unreachable or failed.
+        * `invalid_upstream_response`: the data source answered with an unusable response.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 502
+                  code:
+                    enum: [upstream_error, invalid_upstream_response]
+          examples:
+            upstream_error:
+              $ref: '#/components/examples/UpstreamErrorExample'
+            invalid_upstream_response:
+              $ref: '#/components/examples/InvalidUpstreamResponseExample'
+    ProviderRateLimited:
+      description: |
+        The external data source is rate limiting this service (`provider_rate_limited`). The optional
+        `Retry-After` header gives a delay in seconds.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 503
+                  code:
+                    enum: [provider_rate_limited]
+          examples:
+            provider_rate_limited:
+              $ref: '#/components/examples/ProviderRateLimitedExample'
+    ProviderTimeout:
+      description: |
+        The external data source did not answer in time (`provider_timeout`).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - properties:
+                  status:
+                    const: 504
+                  code:
+                    enum: [provider_timeout]
+          examples:
+            provider_timeout:
+              $ref: '#/components/examples/ProviderTimeoutExample'
+  examples:
+    GeolocationComplete:
+      summary: Complete result
+      description: Every field is known.
+      value:
+        ip: 8.8.8.8
+        country: United States
+        country_code: US
+        region: California
+        city: Mountain View
+        latitude: 37.386
+        longitude: -122.0838
+        timezone: America/Los_Angeles
+        isp: Google LLC
+    GeolocationPartial:
+      summary: Partial result
+      description: Only the country is known; all other fields are `null`.
+      value:
+        ip: 8.8.4.4
+        country: United States
+        country_code: US
+        region: null
+        city: null
+        latitude: null
+        longitude: null
+        timezone: null
+        isp: null
+    ClientIpUnavailableExample:
+      summary: Client address unavailable
+      value:
+        type: about:blank
+        title: Bad Request
+        status: 400
+        detail: The client IP address could not be determined.
+        code: client_ip_unavailable
+    GeolocationNotFoundExample:
+      summary: No data for the address
+      value:
+        type: about:blank
+        title: Not Found
+        status: 404
+        detail: No geolocation data is available for this IP address.
+        code: geolocation_not_found
+    InvalidIpExample:
+      summary: Not an IP address
+      value:
+        type: about:blank
+        title: Unprocessable Entity
+        status: 422
+        detail: The value is not a valid IPv4 or IPv6 address.
+        code: invalid_ip
+    NonPublicIpExample:
+      summary: Address is not globally reachable
+      value:
+        type: about:blank
+        title: Unprocessable Entity
+        status: 422
+        detail: The IP address is not a globally reachable unicast address.
+        code: non_public_ip
+    NonPublicClientIpExample:
+      summary: Client address is not globally reachable
+      value:
+        type: about:blank
+        title: Unprocessable Entity
+        status: 422
+        detail: The client IP address is not a globally reachable unicast address.
+        code: non_public_ip
+    InternalErrorExample:
+      summary: Unexpected failure
+      value:
+        type: about:blank
+        title: Internal Server Error
+        status: 500
+        detail: An unexpected error occurred.
+        code: internal_error
+    UpstreamErrorExample:
+      summary: Data source unreachable or failed
+      value:
+        type: about:blank
+        title: Bad Gateway
+        status: 502
+        detail: The geolocation data source is unreachable or failed.
+        code: upstream_error
+    InvalidUpstreamResponseExample:
+      summary: Data source answered with an unusable response
+      value:
+        type: about:blank
+        title: Bad Gateway
+        status: 502
+        detail: The geolocation data source returned an unusable response.
+        code: invalid_upstream_response
+    ProviderRateLimitedExample:
+      summary: Data source is rate limiting
+      value:
+        type: about:blank
+        title: Service Unavailable
+        status: 503
+        detail: The geolocation data source is rate limiting requests. Try again later.
+        code: provider_rate_limited
+    ProviderTimeoutExample:
+      summary: Data source timed out
+      value:
+        type: about:blank
+        title: Gateway Timeout
+        status: 504
+        detail: The geolocation data source did not answer in time.
+        code: provider_timeout

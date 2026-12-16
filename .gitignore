@@ -1,0 +1,26 @@
+# Generated reports, telemetry, checkpoints, remediation counters, pending updates
+.ae-sdlc-runtime/
+
+# Installed harness config (backend, workflows, schemas, manifest)
+.ae-sdlc/
+
+# Provider adapters, skills, and project instructions installed by ae-sdlc
+.agents/
+.claude/
+.codex/
+.cursor/
+.opencode/
+AGENTS_ae-sdlc.md
+opencode.json
+
+# Harness entrypoint and runtime
+ae-sdlc
+scripts/ae-sdlc/
+
+# Bundled docs and local artifact stores
+docs/ae-sdlc/
+docs/product/
+docs/project-memory/
+
+# Tracker credentials written by ae-sdlc backend connect
+.env

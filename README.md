@@ -27,6 +27,8 @@ uv run --locked uvicorn app.main:create_app --factory
 
 Add `--reload` during development if you want auto-reload.
 
+Access logs are disabled by design: the `uvicorn.access`, `httpx` and `httpcore` loggers are limited to warnings so that looked-up and client IP addresses never reach the logs.
+
 - Swagger UI: http://127.0.0.1:8000/docs
 - OpenAPI JSON: http://127.0.0.1:8000/openapi.json
 

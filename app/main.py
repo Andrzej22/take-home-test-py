@@ -1,10 +1,18 @@
 """Application factory serving the canonical OpenAPI contract."""
 
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from fastapi import FastAPI
+
+from app.config import Settings
+from app.geolocation.service import GeolocationService
+from app.providers.ipwhois.provider import IpWhoisProvider
 
 OPENAPI_PATH = Path(__file__).resolve().parent.parent / "openapi.yaml"
 
@@ -21,10 +29,19 @@ def load_openapi_schema() -> dict[str, Any]:
 class _ContractApp(FastAPI):
     """FastAPI app whose OpenAPI document is the canonical contract."""
 
-    def __init__(self, schema: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        schema: dict[str, Any],
+        lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]],
+    ) -> None:
         info = schema["info"]
         # ReDoc is off: only Swagger UI (/docs) and /openapi.json are required.
-        super().__init__(title=info["title"], version=info["version"], redoc_url=None)
+        super().__init__(
+            title=info["title"],
+            version=info["version"],
+            redoc_url=None,
+            lifespan=lifespan,
+        )
         self._contract = schema
         self.openapi_schema = schema
 
@@ -34,6 +51,49 @@ class _ContractApp(FastAPI):
         return self._contract
 
 
-def create_app() -> FastAPI:
+def build_http_client(settings: Settings) -> httpx.AsyncClient:
+    """The one outbound client. Opens no connection until first used.
+
+    No `transport`, `mounts` or `limits`: an explicit transport would silently
+    drop `verify` and is where retries live, so none are configured.
+    """
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(settings.geo_provider_timeout_seconds),
+        verify=True,
+        follow_redirects=False,
+    )
+
+
+def silence_ip_bearing_loggers() -> None:
+    """Keep looked-up and client IPs out of logs (TD-010, INV-9).
+
+    HTTPX logs every request URL and uvicorn's access log records the path and
+    peer address, both of which carry an IP. Warnings and errors stay visible.
+    """
+    for name in ("httpx", "httpcore", "uvicorn.access"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def _lifespan(
+    settings: Settings,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The `async with` starts right after creation, so the client is closed
+        # even if building the provider or service raises.
+        async with build_http_client(settings) as client:
+            provider = IpWhoisProvider(
+                client, timeout_seconds=settings.geo_provider_timeout_seconds
+            )
+            app.state.geolocation_service = GeolocationService(provider)
+            yield
+
+    return lifespan
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Build an independent app whose /openapi.json is the canonical contract."""
-    return _ContractApp(load_openapi_schema())
+    # Loaded here, not in the lifespan, so invalid configuration fails fast.
+    settings = settings if settings is not None else Settings()
+    silence_ip_bearing_loggers()
+    return _ContractApp(load_openapi_schema(), _lifespan(settings))

@@ -1,0 +1,52 @@
+[project]
+name = "ip-geolocation-service"
+version = "0.1.0"
+description = "Read-only IP geolocation microservice"
+readme = "README.md"
+requires-python = ">=3.15.3,<3.16"
+dependencies = [
+    "fastapi>=0.168.1",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "uvicorn>=0.57.0",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "openapi-core>=0.23.1",
+    "openapi-spec-validator>=0.8.5",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+    "types-pyyaml>=6.0.12.20261215",
+]
+
+[tool.ruff]
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+files = ["app", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+    "--cov=app",
+    "--cov-branch",
+    "--cov-report=term-missing",
+]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
